@@ -26,9 +26,9 @@ const REACTIVE_ABI = [
 const $ = (id) => document.getElementById(id);
 
 const DEFAULTS = {
-  vault: localStorage.getItem("sv.vault") || "",
-  reactive: localStorage.getItem("sv.reactive") || "",
-  origin: localStorage.getItem("sv.origin") || ""
+  vault: localStorage.getItem("sv.vault") || "0x4d079F50f94413E16ac2AAEfe4D6e106Fd9964c7",
+  reactive: localStorage.getItem("sv.reactive") || "0x6F92aa30124C8943FAF9096e9Cb93432f406593c",
+  origin: localStorage.getItem("sv.origin") || "0x4d079F50f94413E16ac2AAEfe4D6e106Fd9964c7"
 };
 
 function status(text, kind="") {
@@ -81,10 +81,11 @@ async function refresh() {
 
     const iface = new ethers.Interface(VAULT_ABI);
     const topic = iface.getEvent("ProtectionReceipt").topicHash;
+    const latestSep = await sep.getBlockNumber();
     const logs = await sep.getLogs({
       address: vaultAddr,
-      fromBlock: 0,
-      toBlock: "latest",
+      fromBlock: Math.max(0, latestSep - 10000),
+      toBlock: latestSep,
       topics: [topic]
     });
     const rows = logs.map(l => {
@@ -170,6 +171,15 @@ a{color:var(--accent)}.foot{color:#6f7da8;font-size:12px;margin-top:30px}
   <tr><th>Block</th><th>Price</th><th>Reason</th><th>Amount</th><th>TX</th></tr>
   <tbody id="receipt-table"><tr><td colspan="5">—</td></tr></tbody>
 </table></div>
+<h2>Verified loop transactions</h2>
+<div class="card" style="line-height:1.9">
+  <div><b>Vault (Sepolia)</b> <a target="_blank" href="https://sepolia.etherscan.io/address/0x4d079F50f94413E16ac2AAEfe4D6e106Fd9964c7">0x4d079F50f94413E16ac2AAEfe4D6e106Fd9964c7</a></div>
+  <div><b>Reactive (Lasna)</b> <a target="_blank" href="https://lasna.reactscan.net/address/0x6F92aa30124C8943FAF9096e9Cb93432f406593c">0x6F92aa30124C8943FAF9096e9Cb93432f406593c</a></div>
+  <div><b>Negative TX</b> <a target="_blank" href="https://sepolia.etherscan.io/tx/0xf74f2ae84d03a6aa8215f18b8e8af885351f9b65b021747ecf684f41e57918b0">0xf74f2ae8…e57918b0</a></div>
+  <div><b>Origin TX (breach)</b> <a target="_blank" href="https://sepolia.etherscan.io/tx/0xd3791e9d91eff65fc78379390cee6f3aa2d30f9ec84689741dd2691cd7322bb0">0xd3791e9d…cd7322bb0</a></div>
+  <div><b>Reactive TX</b> <a target="_blank" href="https://lasna.reactscan.net/tx/0xc21b28f97cad4f85b3bb16348f5aec1569e97e681e447d07800b91f4a75d1490">0xc21b28f9…a75d1490</a></div>
+  <div><b>Callback TX</b> <a target="_blank" href="https://sepolia.etherscan.io/tx/0x1151cbdb7df540459781b5539e2dc8032abc9111bfa04622bac0e776d5b970b2">0x1151cbdb…776d5b970b2</a></div>
+</div>
 <div class="foot">Read-only public RPC calls. No wallet connection, no transaction signing from this UI.</div>
 </body>
 </html>
