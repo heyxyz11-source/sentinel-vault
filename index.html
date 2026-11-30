@@ -1,0 +1,191 @@
+<!doctype html>
+<!-- Sentinel Vault — single-file live RPC dashboard (Sepolia origin + Reactive Lasna) -->
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Sentinel Vault — Autonomous Event-Driven Risk Guard</title>
+<script type="module">
+import { ethers } from "https://unpkg.com/ethers@6.15.0/dist/ethers.min.js";
+
+const SEPOLIA_RPC = "https://ethereum-sepolia-rpc.publicnode.com";
+const LASNA_RPC = "https://lasna-rpc.rnk.dev/";
+const VAULT_ABI = [
+  "function mode() view returns (uint8)",
+  "function treasury() view returns (uint256)",
+  "function protectedAmount() view returns (uint256)",
+  "function protectionCount() view returns (uint256)",
+  "event ProtectionReceipt(address indexed reactive, uint256 price, uint256 reason, uint256 protectedAmount, uint256 timestamp)"
+];
+const REACTIVE_ABI = [
+  "function eventsSeen() view returns (uint256)",
+  "function callbacksRequested() view returns (uint256)",
+  "function stopLossPrice() view returns (uint256)",
+  "function lastPrice() view returns (uint256)"
+];
+const $ = (id) => document.getElementById(id);
+
+const DEFAULTS = {
+  vault: localStorage.getItem("sv.vault") || "0x4d079F50f94413E16ac2AAEfe4D6e106Fd9964c7",
+  reactive: localStorage.getItem("sv.reactive") || "0x6F92aa30124C8943FAF9096e9Cb93432f406593c",
+  origin: localStorage.getItem("sv.origin") || "0x4d079F50f94413E16ac2AAEfe4D6e106Fd9964c7"
+};
+
+function status(text, kind="") {
+  $("status").textContent = text;
+  $("status").className = "pill " + kind;
+}
+
+function fmtEth(v) { return ethers.formatEther(v); }
+
+async function refresh() {
+  const vaultAddr = $("vault").value.trim();
+  const reactiveAddr = $("reactive").value.trim();
+  if (!ethers.isAddress(vaultAddr) || !ethers.isAddress(reactiveAddr)) {
+    status("Enter valid contract addresses", "warn");
+    return;
+  }
+  localStorage.setItem("sv.vault", vaultAddr);
+  localStorage.setItem("sv.reactive", reactiveAddr);
+  status("Reading live RPC…", "busy");
+  try {
+    const sep = new ethers.JsonRpcProvider(SEPOLIA_RPC, 11155111);
+    const las = new ethers.JsonRpcProvider(LASNA_RPC, 5318007);
+    const vault = new ethers.Contract(vaultAddr, VAULT_ABI, sep);
+    const react = new ethers.Contract(reactiveAddr, REACTIVE_ABI, las);
+
+    const [mode, treasury, protectedAmt, count, events, callbacks, threshold, lastPrice] =
+      await Promise.all([
+        vault.mode(), vault.treasury(), vault.protectedAmount(), vault.protectionCount(),
+        react.eventsSeen(), react.callbacksRequested(), react.stopLossPrice(), react.lastPrice()
+      ]);
+
+    const active = Number(mode) === 0;
+    $("mode").textContent = active ? "ACTIVE" : "PROTECTED";
+    $("mode").className = "mode " + (active ? "active" : "protected");
+    $("treasury").textContent = fmtEth(treasury) + " ETH";
+    $("protected").textContent = fmtEth(protectedAmt) + " ETH";
+    $("receipts").textContent = count.toString();
+    $("events").textContent = events.toString();
+    $("callbacks").textContent = callbacks.toString();
+    $("threshold").textContent = threshold.toString();
+    $("lastprice").textContent = lastPrice.toString();
+
+    // Full-loop stage highlighting
+    document.querySelectorAll(".stage").forEach(s => s.classList.add("done"));
+    if (Number(events) === 0) {
+      $("s1").classList.remove("done"); $("s2").classList.remove("done"); $("s3").classList.remove("done");
+    } else if (Number(callbacks) === 0) {
+      $("s3").classList.remove("done");
+    }
+
+    const iface = new ethers.Interface(VAULT_ABI);
+    const topic = iface.getEvent("ProtectionReceipt").topicHash;
+    const latestSep = await sep.getBlockNumber();
+    const logs = await sep.getLogs({
+      address: vaultAddr,
+      fromBlock: Math.max(0, latestSep - 10000),
+      toBlock: latestSep,
+      topics: [topic]
+    });
+    const rows = logs.map(l => {
+      const e = iface.parseLog(l);
+      return `<tr><td>${l.blockNumber}</td><td>${e.args.price.toString()}</td>` +
+             `<td>${e.args.reason.toString()}</td><td>${fmtEth(e.args.protectedAmount)} ETH</td>` +
+             `<td><a target="_blank" href="https://sepolia.etherscan.io/tx/${l.transactionHash}">${l.transactionHash.slice(0,12)}…</a></td></tr>`;
+    }).join("");
+    $("receipt-table").innerHTML = rows || '<tr><td colspan="5">No ProtectionReceipt yet — publish a price below threshold to trigger the loop.</td></tr>';
+
+    $("metrics").innerHTML = `
+      <tr><td>Origin event → react() evaluations</td><td>${events.toString()}</td></tr>
+      <tr><td>Callbacks requested (breach only)</td><td>${callbacks.toString()}</td></tr>
+      <tr><td>Callbacks delivered (receipts)</td><td>${count.toString()}</td></tr>
+      <tr><td>False-positive rate (normal events)</td><td>${events > 0 ? ((1 - Number(callbacks)/Number(events))*100).toFixed(1) : "0.0"}%</td></tr>
+      <tr><td>Stop-loss threshold</td><td>${threshold.toString()}</td></tr>
+      <tr><td>Last observed price</td><td>${lastPrice.toString()}</td></tr>`;
+    status("LIVE · Sepolia " + (await sep.getBlockNumber()) + " · Lasna " + (await las.getBlockNumber()), "ok");
+  } catch (e) {
+    status("RPC error: " + String(e.message || e).slice(0, 120), "err");
+  }
+}
+
+$("vault").value = DEFAULTS.vault;
+$("reactive").value = DEFAULTS.reactive;
+$("origin").value = DEFAULTS.origin;
+$("load").onclick = refresh;
+$("vault").oninput = $("reactive").oninput = () => localStorage.setItem("sv.vault", $("vault").value);
+refresh();
+</script>
+<style>
+:root{--bg:#0b1020;--card:#141a30;--line:#283254;--ok:#4ade80;--warn:#fbbf24;--err:#f87171;--accent:#818cf8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#e6ecff;font:15px ui-monospace,SFMono-Regular,Menlo,monospace;padding:28px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:15px;color:#9fb0e0;margin:28px 0 10px;text-transform:uppercase;letter-spacing:.12em}
+.sub{color:#8b99c4;margin-bottom:20px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}.label{font-size:12px;color:#8b99c4}.val{font-size:22px;margin-top:6px;word-break:break-all}
+input{width:100%;background:#0d1326;border:1px solid var(--line);color:#e6ecff;border-radius:8px;padding:10px;margin:6px 0 14px;font-family:inherit;font-size:13px}
+button{background:var(--accent);border:0;color:#0b1020;font-weight:700;padding:11px 22px;border-radius:8px;cursor:pointer}
+.pill{display:inline-block;padding:5px 11px;border-radius:999px;font-size:12px;border:1px solid var(--line)}
+.ok{color:var(--ok);border-color:var(--ok)}.warn{color:var(--warn);border-color:var(--warn)}.err{color:var(--err);border-color:var(--err)}.busy{color:var(--accent);border-color:var(--accent)}
+.mode.active{color:var(--ok)}.mode.protected{color:var(--warn)}
+.loop{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}.stage{border:1px solid var(--line);border-radius:10px;padding:14px;min-width:180px;opacity:.5}
+.stage.done{opacity:1;border-color:var(--ok);box-shadow:0 0 18px #4ade8033}.arrow{color:#5b6a9c;font-size:20px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:8px;text-align:left;color:#cbd5f5}
+a{color:var(--accent)}.foot{color:#6f7da8;font-size:12px;margin-top:30px}
+</style>
+</head>
+<body>
+<h1>Sentinel Vault</h1>
+<div class="sub">Autonomous Event-Driven Stop-Loss &amp; Treasury Guard · Reactive Omni Buildathon · Set It and Forget It</div>
+<div class="card">
+  <label>Origin / Callback contract (Ethereum Sepolia)</label>
+  <input id="vault" placeholder="0x… SentinelVault"/>
+  <label>Reactive contract (Reactive Lasna, chain 5318007)</label>
+  <input id="reactive" placeholder="0x… SentinelReactive"/>
+  <label>Origin emitter address (subscribed contract)</label>
+  <input id="origin" placeholder="0x… origin"/>
+  <button id="load">Load live state</button>
+  <span id="status" class="pill">idle</span>
+</div>
+
+<h2>Full loop</h2>
+<div class="loop">
+  <div class="stage" id="s1"><b>1 · Origin event</b><br/><small>Sepolia · publishPrice / MockPriceEvent</small></div>
+  <div class="arrow">→</div>
+  <div class="stage" id="s2"><b>2 · react()</b><br/><small>Lasna · deterministic risk policy</small></div>
+  <div class="arrow">→</div>
+  <div class="stage" id="s3"><b>3 · Callback</b><br/><small>Sepolia proxy → applyProtection</small></div>
+</div>
+
+<h2>Live state</h2>
+<div class="grid">
+  <div class="card"><div class="label">Vault mode</div><div class="val mode" id="mode">—</div></div>
+  <div class="card"><div class="label">Treasury</div><div class="val" id="treasury">—</div></div>
+  <div class="card"><div class="label">Protected bucket</div><div class="val" id="protected">—</div></div>
+  <div class="card"><div class="label">Protection receipts</div><div class="val" id="receipts">—</div></div>
+</div>
+<div class="grid" style="margin-top:14px">
+  <div class="card"><div class="label">Origin events seen (Lasna)</div><div class="val" id="events">—</div></div>
+  <div class="card"><div class="label">Callbacks requested</div><div class="val" id="callbacks">—</div></div>
+  <div class="card"><div class="label">Stop-loss threshold</div><div class="val" id="threshold">—</div></div>
+  <div class="card"><div class="label">Last observed price</div><div class="val" id="lastprice">—</div></div>
+</div>
+
+<h2>Evaluation metrics</h2>
+<div class="card"><table id="metrics"><tr><td colspan="2">Load contracts to read live metrics</td></tr></table></div>
+<h2>On-chain ProtectionReceipt log</h2>
+<div class="card"><table>
+  <tr><th>Block</th><th>Price</th><th>Reason</th><th>Amount</th><th>TX</th></tr>
+  <tbody id="receipt-table"><tr><td colspan="5">—</td></tr></tbody>
+</table></div>
+<h2>Verified loop transactions</h2>
+<div class="card" style="line-height:1.9">
+  <div><b>Vault (Sepolia)</b> <a target="_blank" href="https://sepolia.etherscan.io/address/0x4d079F50f94413E16ac2AAEfe4D6e106Fd9964c7">0x4d079F50f94413E16ac2AAEfe4D6e106Fd9964c7</a></div>
+  <div><b>Reactive (Lasna)</b> <a target="_blank" href="https://lasna.reactscan.net/address/0x6F92aa30124C8943FAF9096e9Cb93432f406593c">0x6F92aa30124C8943FAF9096e9Cb93432f406593c</a></div>
+  <div><b>Negative TX</b> <a target="_blank" href="https://sepolia.etherscan.io/tx/0xf74f2ae84d03a6aa8215f18b8e8af885351f9b65b021747ecf684f41e57918b0">0xf74f2ae8…e57918b0</a></div>
+  <div><b>Origin TX (breach)</b> <a target="_blank" href="https://sepolia.etherscan.io/tx/0xd3791e9d91eff65fc78379390cee6f3aa2d30f9ec84689741dd2691cd7322bb0">0xd3791e9d…cd7322bb0</a></div>
+  <div><b>Reactive TX</b> <a target="_blank" href="https://lasna.reactscan.net/tx/0xc21b28f97cad4f85b3bb16348f5aec1569e97e681e447d07800b91f4a75d1490">0xc21b28f9…a75d1490</a></div>
+  <div><b>Callback TX</b> <a target="_blank" href="https://sepolia.etherscan.io/tx/0x1151cbdb7df540459781b5539e2dc8032abc9111bfa04622bac0e776d5b970b2">0x1151cbdb…776d5b970b2</a></div>
+</div>
+<div class="foot">Read-only public RPC calls. No wallet connection, no transaction signing from this UI.</div>
+</body>
+</html>
