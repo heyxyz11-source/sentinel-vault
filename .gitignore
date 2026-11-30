@@ -1,0 +1,7 @@
+lib/
+vendor/
+out/
+cache/
+*.key
+*.env
+node_modules/

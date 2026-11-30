@@ -1,0 +1,8 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+libs = ["lib", "vendor"]
+solc_version = "0.8.29"
+remappings = ["@reactive/=vendor/reactive-lib-omni/src/"]
+fs_permissions = [{ access = "read", path = "./" }]
